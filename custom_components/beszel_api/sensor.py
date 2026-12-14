@@ -1,3 +1,5 @@
+import re
+
 from homeassistant.components.sensor import (
     SensorEntity,
     SensorDeviceClass,
@@ -39,9 +41,10 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 if system_stats and 'su' in system_stats:
                     entities.append(BeszelSWAPSensor(coordinator, system))
 
-                if system_stats and 'g' in system_stats:
+                if system_stats and 'g' in system_stats and isinstance(system_stats['g'], dict):
                     for gpu_key, gpu_data in system_stats['g'].items():
-                        entities.append(BeszelGPUSensor(coordinator, system, gpu_key))
+                        if isinstance(gpu_data, dict):
+                            entities.append(BeszelGPUSensor(coordinator, system, gpu_key))
 
                 # Create EFS sensors if EFS data is available
                 if system_stats and 'efs' in system_stats and isinstance(system_stats['efs'], dict):
@@ -129,11 +132,13 @@ class BeszelCPUSensor(BeszelBaseSensor):
 class BeszelGPUSensor(BeszelBaseSensor):
     def __init__(self, coordinator, system, gpu_key):
         super().__init__(coordinator, system)
-        self._gpu_key = gpu_key
+        self._gpu_key = str(gpu_key)
 
     @property
     def gpu_data(self):
-        gpu_stats = self.stats_data.get("g", {})
+        gpu_stats = (self.stats_data or {}).get("g")
+        if not isinstance(gpu_stats, dict):
+            return {}
         data = gpu_stats.get(self._gpu_key, {})
         return data if isinstance(data, dict) else {}
 
@@ -149,7 +154,7 @@ class BeszelGPUSensor(BeszelBaseSensor):
     @property
     def icon(self):
         return "mdi:expansion-card"
-    
+
     @property
     def available(self):
         if not super().available:
@@ -164,6 +169,10 @@ class BeszelGPUSensor(BeszelBaseSensor):
     @property
     def native_unit_of_measurement(self):
         return "%"
+    
+    @property
+    def suggested_display_precision(self):
+        return 2
 
     @property
     def state_class(self):
@@ -171,17 +180,44 @@ class BeszelGPUSensor(BeszelBaseSensor):
 
     @property
     def extra_state_attributes(self):
+        gpu_data = self.gpu_data
         attributes = {
-            "gpu_vram_mb": self.gpu_data.get("mt"),
+            "id": self._gpu_key,
+            "name": self.name,
         }
 
-        gpu_memory_used = self.gpu_data.get("mu")
-        if gpu_memory_used is not None:
-            attributes["gpu_memory_used_mb"] = gpu_memory_used
+        gpu_vram_total = gpu_data.get("mt")
+        if gpu_vram_total is not None:
+            attributes["vram_mb"] = gpu_vram_total
 
-        gpu_power = self.gpu_data.get("p")
+        gpu_memory_used = gpu_data.get("mu")
+        if gpu_memory_used is not None:
+            attributes["memory_used_mb"] = gpu_memory_used
+        elif gpu_vram_total is not None:
+            attributes["memory_used_mb"] = 0
+
+        if gpu_vram_total:
+            attributes["memory_percent"] = round((gpu_memory_used or 0) / gpu_vram_total * 100, 1)
+
+        gpu_power = gpu_data.get("p")
         if gpu_power is not None:
-            attributes["gpu_power_w"] = gpu_power
+            attributes["power_w"] = gpu_power
+
+        gpu_package_power = gpu_data.get("pp")
+        if gpu_package_power is not None:
+            attributes["package_power_w"] = gpu_package_power
+
+        temperatures = (self.stats_data or {}).get("t")
+        gpu_name = gpu_data.get("n")
+        if isinstance(temperatures, dict) and gpu_name and temperatures.get(gpu_name) is not None:
+            attributes["temperature_c"] = temperatures[gpu_name]
+
+        engines = gpu_data.get("e")
+        if isinstance(engines, dict):
+            for engine, value in engines.items():
+                engine_key = re.sub(r"[^a-z0-9]+", "_", str(engine).lower()).strip("_")
+                if engine_key:
+                    attributes[f"engine_{engine_key}"] = value
 
         return attributes
 

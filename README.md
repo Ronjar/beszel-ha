@@ -23,6 +23,11 @@ After installing the following entities will exposed as sensors (more to come):
 - Bandwidth (Mbit/s)
 - RAM (Percentage)
 - Battery (Percentage)
+- GPU (one sensor per GPU, any number of GPUs per machine):
+  - Usage (Percentage)
+  - Attributes: VRAM total / used (MB), VRAM usage (Percentage), power and package power (W), temperature (°C), and engine utilization if reported by the agent
+
+GPU sensors are named after the GPU reported by Beszel, e.g. `sensor.nvidia_geforce_rtx_3090`.
 
 For example if your machine is named *test*, CPU will be available as ```sensor.test_cpu```
 
