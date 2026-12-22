@@ -53,6 +53,16 @@ async def async_setup_entry(hass, entry, async_add_entities):
                         entities.append(BeszelDiskTotalSensor(coordinator, system, disk_name))
                         LOGGER.info(f"Created EFS sensors for {system.name} - {disk_name}")
 
+                # Create ZFS pool sensors if the agent reports pools (stats 'z')
+                zfs_pools = system_stats.get('z') if system_stats else None
+                if isinstance(zfs_pools, dict):
+                    for pool_name, pool_data in zfs_pools.items():
+                        if isinstance(pool_data, dict):
+                            entities.append(BeszelZFSPoolUsageSensor(coordinator, system, pool_name))
+                            entities.append(BeszelZFSPoolUsedSensor(coordinator, system, pool_name))
+                            entities.append(BeszelZFSPoolSizeSensor(coordinator, system, pool_name))
+                            LOGGER.info(f"Created ZFS pool sensors for {system.name} - {pool_name}")
+
                 # Create battery sensor if data is available
                 if system_stats and 'bat' in system_stats and isinstance(system_stats['bat'], list):
                     entities.append(BeszelBatterySensor(coordinator, system))
@@ -708,3 +718,117 @@ class BeszelDiskTotalSensor(BeszelBaseSensor):
     @property
     def state_class(self):
         return SensorStateClass.MEASUREMENT
+
+
+class BeszelZFSPoolBaseSensor(BeszelBaseSensor):
+    """Base for sensors of one ZFS pool, read from the latest system stats ('z').
+
+    Beszel reports each pool as {"d": capacity GiB, "du": used GiB, "h": health,
+    "rb": read, "wb": write}; rb/wb are omitted when zero.
+    """
+
+    _suffix = None
+    _label = None
+
+    def __init__(self, coordinator, system, pool_name):
+        super().__init__(coordinator, system)
+        self._pool_name = str(pool_name)
+
+    @property
+    def pool_data(self):
+        pools = (self.stats_data or {}).get("z")
+        if not isinstance(pools, dict):
+            return {}
+        data = pools.get(self._pool_name)
+        return data if isinstance(data, dict) else {}
+
+    @property
+    def available(self):
+        return super().available and bool(self.pool_data)
+
+    @property
+    def unique_id(self):
+        return f"beszel_{self._system_id}_zfs_{self._pool_name}_{self._suffix}"
+
+    @property
+    def name(self):
+        return f"{self.system.name} ZFS {self._pool_name} {self._label}" if self.system else None
+
+    @property
+    def icon(self):
+        return "mdi:database"
+
+    @property
+    def state_class(self):
+        return SensorStateClass.MEASUREMENT
+
+    @property
+    def extra_state_attributes(self):
+        data = self.pool_data
+        return {
+            "pool": self._pool_name,
+            "health": data.get("h"),
+        }
+
+
+class BeszelZFSPoolUsageSensor(BeszelZFSPoolBaseSensor):
+    _suffix = "usage"
+    _label = "Usage"
+
+    @property
+    def native_value(self):
+        data = self.pool_data
+        size, used = data.get("d"), data.get("du")
+        if isinstance(size, (int, float)) and isinstance(used, (int, float)) and size > 0:
+            return used / size * 100
+        return None
+
+    @property
+    def native_unit_of_measurement(self):
+        return "%"
+
+    @property
+    def suggested_display_precision(self):
+        return 1
+
+
+class BeszelZFSPoolUsedSensor(BeszelZFSPoolBaseSensor):
+    _suffix = "used"
+    _label = "Used"
+
+    @property
+    def native_value(self):
+        return self.pool_data.get("du")
+
+    @property
+    def device_class(self):
+        return SensorDeviceClass.DATA_SIZE
+
+    @property
+    def native_unit_of_measurement(self):
+        return "GiB"
+
+    @property
+    def suggested_display_precision(self):
+        return 1
+
+
+class BeszelZFSPoolSizeSensor(BeszelZFSPoolBaseSensor):
+    _suffix = "size"
+    _label = "Size"
+
+    @property
+    def native_value(self):
+        return self.pool_data.get("d")
+
+    @property
+    def device_class(self):
+        return SensorDeviceClass.DATA_SIZE
+
+    @property
+    def native_unit_of_measurement(self):
+        return "GiB"
+
+    @property
+    def suggested_display_precision(self):
+        return 1

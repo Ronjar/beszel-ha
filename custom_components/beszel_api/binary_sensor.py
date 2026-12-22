@@ -79,6 +79,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
         # Get systems from coordinator data
         systems = coordinator.data['systems']
         smart_devices_data = coordinator.data.get('smart_devices', {})
+        stats_data = coordinator.data.get('stats', {})
 
         for system in systems:
             try:
@@ -90,6 +91,13 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 for device in system_smart_devices:
                     entities.append(BeszelSmartBinarySensor(coordinator, system, device))
                     LOGGER.info(f"Created S.M.A.R.T. sensor for {system.name} - {device.get('name', 'unknown')}")
+
+                # Create a health sensor for each ZFS pool the agent reports
+                zfs_pools = (stats_data.get(system.id) or {}).get('z')
+                if isinstance(zfs_pools, dict):
+                    for pool_name, pool_data in zfs_pools.items():
+                        if isinstance(pool_data, dict):
+                            entities.append(BeszelZFSPoolHealthBinarySensor(coordinator, system, pool_name))
 
             except Exception as e:
                 LOGGER.error(f"Failed to create binary sensors for system {system.name if hasattr(system, 'name') else 'unknown'}: {e}")
@@ -281,3 +289,51 @@ class BeszelSmartBinarySensor(BeszelBaseBinarySensor):
         attributes.update(_curated_smart_attributes(device_data.get('attributes') or []))
 
         return attributes
+
+
+class BeszelZFSPoolHealthBinarySensor(BeszelBaseBinarySensor):
+    """Problem sensor for a ZFS pool: on when the pool's health isn't ONLINE."""
+
+    def __init__(self, coordinator, system, pool_name):
+        super().__init__(coordinator, system)
+        self._pool_name = str(pool_name)
+
+    @property
+    def pool_data(self):
+        stats = self.coordinator.data.get('stats', {}).get(self._system_id) or {}
+        pools = stats.get('z')
+        if not isinstance(pools, dict):
+            return {}
+        data = pools.get(self._pool_name)
+        return data if isinstance(data, dict) else {}
+
+    @property
+    def available(self):
+        return super().available and bool(self.pool_data.get('h'))
+
+    @property
+    def unique_id(self):
+        return f"beszel_{self._system_id}_zfs_{self._pool_name}_health"
+
+    @property
+    def name(self):
+        return f"{self.system.name} ZFS {self._pool_name} Health" if self.system else None
+
+    @property
+    def device_class(self):
+        return BinarySensorDeviceClass.PROBLEM
+
+    @property
+    def icon(self):
+        return "mdi:database-alert" if self.is_on else "mdi:database-check"
+
+    @property
+    def is_on(self):
+        health = self.pool_data.get('h')
+        if not health:
+            return None
+        return str(health).upper() != 'ONLINE'
+
+    @property
+    def extra_state_attributes(self):
+        return {"pool": self._pool_name, "health_state": self.pool_data.get('h')}
