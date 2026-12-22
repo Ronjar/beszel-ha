@@ -28,6 +28,11 @@ After installing the following entities will exposed as sensors (more to come):
   - Attributes: VRAM total / used (MB), VRAM usage (Percentage), power and package power (W), temperature (°C), and engine utilization if reported by the agent
 
 GPU sensors are named after the GPU reported by Beszel, e.g. `sensor.nvidia_geforce_rtx_3090`.
+- ZFS pools (one set per pool the agent reports, e.g. on hosts with `zroot` or `zstorage`):
+  - Usage (Percentage), Used (GiB), Size (GiB)
+  - Health (binary sensor, problem when the pool isn't `ONLINE`; the raw state is in the `health_state` attribute)
+
+ZFS sensors are named after the system and pool, e.g. `sensor.test_zfs_zroot_usage` and `binary_sensor.test_zfs_zroot_health`.
 
 For example if your machine is named *test*, CPU will be available as ```sensor.test_cpu```
 
